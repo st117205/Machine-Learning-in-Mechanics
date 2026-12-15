@@ -1,0 +1,27 @@
+{
+  "selected_model": "hgb",
+  "selected_label": "Градиентный бустинг",
+  "selected_threshold": 0.00017296063830185947,
+  "selected_default_threshold": 0.5,
+  "selected_metrics": {
+    "threshold": 0.00017296063830185947,
+    "tp": 363,
+    "fp": 496,
+    "fn": 12,
+    "tn": 15129,
+    "accuracy": 0.96825,
+    "balanced_accuracy": 0.968128,
+    "precision": 0.42258440046565776,
+    "recall": 0.968,
+    "f1": 0.5883306320907618,
+    "roc_auc": 0.99432448,
+    "pr_auc": 0.927069386164705,
+    "cost": 10960.0
+  },
+  "n_train": 60000,
+  "n_test": 16000,
+  "train_positive": 1000,
+  "test_positive": 375,
+  "cost_fp": 10,
+  "cost_fn": 500
+}

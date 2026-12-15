@@ -1,0 +1,7 @@
+model,search,space
+Логистическая регрессия,GridSearchCV,"C: [0.01, 0.1, 1.0]"
+kNN,GridSearchCV,"n_neighbors: [5, 15]; weights: ['uniform', 'distance']"
+SVM (RBF),GridSearchCV,"C: [0.3, 1.0]"
+Решающее дерево,GridSearchCV,"max_depth: [3, 4, 5, 6, 8, None]; min_samples_leaf: [1, 5, 20]"
+Случайный лес,GridSearchCV,"max_depth: [8, 12, None]; min_samples_leaf: [1, 10]"
+Градиентный бустинг,"RandomizedSearchCV, 8 вариантов","learning_rate: [0.05, 0.1, 0.2]; max_iter: [100, 200, 300]; max_leaf_nodes: [15, 31, 63]; min_samples_leaf: [20, 50]; l2_regularization: [0.0, 1.0]"

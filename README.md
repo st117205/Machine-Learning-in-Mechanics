@@ -63,3 +63,31 @@ py -m src.main
 py -m src.report
 ```
 
+## Assignment 2
+
+**Assignment 2** — бинарная классификация отказов пневмосистемы Scania APS по анонимизированным данным тяжёлых грузовиков: сравнение семи моделей, подбор порога по инженерной стоимости ошибок и отчёт по ГОСТ 7.32-2017.
+
+Все материалы задания находятся в каталоге [`assignment-2/`](assignment-2/).
+
+| Путь | Содержание |
+|---|---|
+| [`assignment-2/README.md`](assignment-2/README.md) | Что сделано, критерии, результаты и запуск |
+| [`assignment-2/results/report.pdf`](assignment-2/results/report.pdf) | Полный отчёт с таблицами и рисунками |
+| [`assignment-2/src/`](assignment-2/src/) | Конвейеры, поиск, метрики, графики и сборка отчёта |
+| [`assignment-2/results/`](assignment-2/results/) | CSV-таблицы, PNG-рисунки и PDF |
+
+### Кратко о задании
+
+1. Использованы исходные 60 000 учебных и 16 000 тестовых строк UCI IDA2016Challenge.
+2. Модели выбирались по PR-AUC на кросс-валидации обучающей части; тест оценивался один раз.
+3. Итоговая модель — градиентный бустинг: test PR-AUC 0,927, ROC-AUC 0,994, стоимость 10 960 при пороге `1,73·10⁻⁴` против 31 790 при пороге 0,5.
+
+### Запуск
+
+```powershell
+cd assignment-2
+py -m pip install -r requirements.txt
+py -m unittest discover -s tests -v
+py -m src.main
+```
+
