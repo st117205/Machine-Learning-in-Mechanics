@@ -1,0 +1,16 @@
+{
+  "best_model": "svm",
+  "best_label": "SVM (RBF)",
+  "best_threshold": 0.10263645195424437,
+  "n_pca_components": 30,
+  "n_features_after_const": 474,
+  "n_constant_dropped": 116,
+  "fa_features": 60,
+  "isolation_forest": {
+    "roc_auc": 0.5928815212091663,
+    "pr_auc": 0.21996179667613436,
+    "precision": 0.16666666666666666,
+    "recall": 0.14285714285714285,
+    "f1": 0.15384615384615385
+  }
+}
