@@ -1,0 +1,157 @@
+\documentclass[a4paper,article,14pt]{extarticle}
+
+% Подключаем главный пакет со всем необходимым
+\usepackage{spbudiploma_tempora}
+
+% Подключаемые пакеты шаблона
+\usepackage{euscript}
+\usepackage{longtable}
+\usepackage{makecell}
+\usepackage[pdftex]{graphicx}
+\usepackage{amsthm,amssymb, amsmath}
+\usepackage{textcomp}
+
+\begin{document}
+
+\input{titlepage.tex}
+
+\tableofcontents
+\pagebreak
+
+\specialsection{Введение}
+
+Отверстие в растянутой пластине нарушает поток напряжений: у кромки напряжение выше номинального. Для изотропной бесконечной пластины Кирш получил $K_t=3$. У ортотропного материала этот коэффициент зависит от отношения модулей Юнга и сдвиговой жесткости. Пересчитывать каждый вариант в конечно-элементном пакете неудобно, поэтому я собрал аналитический набор и обучил модель, которая возвращает $K_t$ по упругим константам.
+
+За основу я взял формулы из приложенных работ: решение Кирша и формулу Лехницкого для ортотропной пластины. Отдельно проверил тот же подход на опубликованной выборке из 48 конечно-элементных расчётов прямоугольной пластины. Отличие от работы Ramírez Monares и Juárez (2024) в постановке: там признаками были геометрия $L/t$ и $w/r$, а здесь признаки описывают упругие свойства материала.
+
+\section{Постановка задачи}
+
+Нужно предсказать безразмерный коэффициент концентрации напряжений
+\begin{equation}
+    K_t = \frac{\sigma_{\max}}{\sigma_\infty}.
+    \label{eq:kt}
+\end{equation}
+В качестве признаков я взял три величины: $\log_{10}(E_x/E_y)$, $\log_{10}(E_x/G_{xy})$ и $\nu_{xy}$. Здесь $E_x$ -- модуль Юнга вдоль нагрузки, $E_y$ -- поперечный модуль, $G_{xy}$ -- модуль сдвига, $\nu_{xy}$ -- коэффициент Пуассона.
+
+Задачи работы: собрать набор значений $K_t$ по аналитическим формулам, обучить SVR и сравнить его с простыми моделями, проверить метод на опубликованных данных и на значении для T700S из приложенного отчёта.
+
+\section{Исходные данные и формулы}
+
+Для изотропного случая решение Кирша даёт $K_t=3$ независимо от упругих констант. Для ортотропной пластины с осями материала, совпадающими с направлением растяжения, приложенный отчёт даёт формулу Лехницкого:
+\begin{equation}
+    K_t = 1 + \sqrt{2\left(\sqrt{\frac{E_x}{E_y}}-\nu_{xy}\right)+\frac{E_x}{G_{xy}}}.
+    \label{eq:lehnitskii}
+\end{equation}
+При $E_x=E_y=E$ и $G_{xy}=E/[2(1+\nu_{xy})]$ выражение переходит в $K_t=3$, поэтому изотропные точки можно использовать как контроль.
+
+Аналитический набор состоит из 604 точек. Из них 600 точек получены методом латинского гиперкуба, а 4 изотропных точек добавлены отдельно. Диапазоны признаков: $E_x/E_y$ от 0,25 до 15,81, $E_x/G_{xy}$ от 2 до 20, $\nu_{xy}$ от 0,05 до 0,40. Все точки удовлетворяют условию положительной определенности плоского закона Гука $\nu_{xy}^2<E_x/E_y$. Целевая величина меняется от 2,60 до 6,09.
+
+\begin{table}[ht]
+\centering
+\caption{Состав наборов данных}
+\begin{tabular}{lccc}
+\hline
+Набор & Число точек & Признаки & Интервал $K_t$ \\
+\hline
+Аналитический & 604 & $\log_{10}(E_x/E_y)$, $\log_{10}(E_x/G_{xy})$, $\nu_{xy}$ & 2,60--6,09 \\
+Литературный FEM & 48 & $L/t$, $w/r$ & 2,49--2,68 \\
+\hline
+\end{tabular}
+\end{table}
+
+Зависимость целевой величины от первых двух признаков при фиксированном $\nu_{xy}$ показана на рисунке~\ref{fig:surface}. Поверхность гладкая, но нелинейная, поэтому линейная модель здесь заведомо грубее.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.85\textwidth]{../results/figures/kt_surface.pdf}
+\caption{Значения $K_t$ по формуле~\eqref{eq:lehnitskii} при $\nu_{xy}=0{,}28$}
+\label{fig:surface}
+\end{figure}
+
+\section{Метод}
+
+Я использовал SVR с гауссовым ядром. Признаки стандартизованы, так как логарифмические отношения и коэффициент Пуассона имеют разный масштаб. Параметр $\gamma$ зафиксирован по числу признаков, а $C$ и $\epsilon$ подобраны перебором по пяти блокам на обучающей части. Отложенная доля 121 точек в подборе не участвовала. Настройки свелись к $C=100$, $\epsilon=0,005$.
+
+Для сравнения взяты линейная регрессия, полином второй степени с гребневой регуляризацией и случайный лес. Качество оценено по RMSE, MAE, MAPE и $R^2$ на отложенной доле. Привлекать более сложные модели не было нужды: формула задаёт гладкую зависимость от трёх признаков.
+
+На опубликованной выборке из 48 точек признаки другие, поэтому отдельно обучен SVR с признаками $L/t$ и $w/r$. Оценка сделана по схеме <<один против всех>>: каждая точка по очереди служила контролем, а параметры были теми же, что и в основном расчёте.
+
+\section{Результаты}
+
+SVR дал RMSE 0,0053, MAE 0,0040, MAPE 0,10~\% и $R^2=0,99996$ на отложенной доле. Полином второй степени уступает по RMSE примерно в 2,8 раза, случайный лес -- в 9,0 раза, линейная регрессия -- в 32,4 раза. Точность SVR объясняется тем, что метки рассчитаны по гладкой аналитической формуле от тех же признаков.
+
+\begin{table}[ht]
+\centering
+\caption{Качество моделей на отложенной доле аналитического набора}
+\begin{tabular}{lcccc}
+\hline
+Модель & RMSE & MAE & MAPE, \% & $R^2$ \\
+\hline
+SVR (RBF) & 0,0053 & 0,0040 & 0,10 & 0,99996 \\
+Полином 2-й степени & 0,0151 & 0,0120 & 0,30 & 0,99965 \\
+Случайный лес & 0,0479 & 0,0375 & 0,93 & 0,99648 \\
+Линейная регрессия & 0,1729 & 0,1391 & 3,43 & 0,95410 \\\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.95\textwidth]{../results/figures/svr_fit.pdf}
+\caption{Предсказание SVR и остатки на отложенной доле}
+\label{fig:svr}
+\end{figure}
+
+Для T700S из приложенного отчёта ($E_1=230$~ГПа, $E_2=15$~ГПа, $G_{12}=24$~ГПа, $\nu_{12}=0{,}28$) формула~\eqref{eq:lehnitskii} при нагрузке вдоль волокон даёт $K_t=5,11$. В таблице FEM того же отчёта для $\alpha=0^\circ$ указано $K_t=5,28$. Разница составляет 3,3~\%. Это близкое совпадение для другой модели пластины, где есть конечная ширина и граничные условия.
+
+\section{Проверка на опубликованной выборке}
+
+На 48 точках FEM из работы Ramírez Monares и Juárez (2024) тот же SVR показал RMSE 0,0066, MAE 0,0056, MAPE 0,21~\% и $R^2=0,98736$. В статье для SVR приведены RMSE около 0,01 и $R^2=0{,}92$ при пятиблочной перекрёстной проверке. Порядок ошибок совпадает; различие объясняется другой нормализацией признаков и схемой контроля.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{../results/figures/literature_loo.pdf}
+\caption{Проверка SVR на опубликованных 48 точках FEM}
+\label{fig:lit}
+\end{figure}
+
+\specialsection{Выводы}
+
+\begin{enumerate}
+    \item SVR предсказывает аналитический $K_t$ на отложенной доле с RMSE 0,0053 и $R^2=0,99996$.
+    \item Среди четырёх моделей SVR лучший: следующий результат у полинома второй степени, RMSE 0,0151.
+    \item На опубликованной выборке из 48 точек FEM получено $R^2=0,98736$ при RMSE 0,0066.
+    \item Для T700S аналитическое значение $K_t=5,11$ отличается от FEM-значения 5,28 на 3,3~\%.
+\end{enumerate}
+
+\specialsection{Ограничения и дальнейшая работа}
+
+\begin{itemize}
+    \item Метки основного набора рассчитаны по аналитической формуле. Модель наследует её границы: бесконечная пластина, линейная упругость, свободный круговой вырез.
+    \item Угол волокон не вошёл в признаки. Четыре значения из приложенного отчёта использованы только как наблюдение, не как обучающая выборка.
+    \item Настройки выбирались на данных, сгенерированных по тем же формулам. Проверка на новых конечно-элементных расчётах -- следующий шаг.
+    \item Опубликованная выборка описывает геометрию конечной пластины и не переносит модель на другие материалы.
+\end{itemize}
+
+\begin{thebibliography}{1}
+
+\bibitem{kirsch1898} Kirsch G. Die Theorie der Elastizität und die Bedürfnisse der Festigkeitslehre. Zeitschrift des Vereins Deutscher Ingenieure. 1898. Bd.~42. S.~797--807.
+
+\bibitem{lehnitskii1957} Лехницкий С. Г. Анизотропные пластинки. М.: Гостехиздат, 1957. 464~с.
+
+\bibitem{savin1951} Савин Г. В. Концентрация напряжений около отверстий. М.; Л.: ГИТТЛ, 1951. 496~с.
+
+\bibitem{jones1999} Jones R. M. Mechanics of Composite Materials. 2nd ed. Philadelphia: Taylor \& Francis, 1999. 438~p.
+
+\bibitem{ramirez2024} Ramírez Monares J. A., Florencia Juárez R. Regression Models for Estimating the Stress Concentration Factor of Rectangular Plates // Artificial Intelligence in Prescriptive Analytics. Cham: Springer, 2024. Pp.~429--450. DOI: \url{10.1007/978-3-031-66731-2_17}.
+
+\bibitem{chang2021} Chang Y., Wang H. Machine learning solutions of stress concentration factors in perforated plate with single circular hole // European Journal of Applied Sciences. 2021. Vol.~9, no.~2. Pp.~343--350. DOI: \url{10.14738/aivp.92.10131}.
+
+\bibitem{wang2016} Wang B., Zhao W., Du Y., Zhang G., Yang Y. Prediction of fatigue stress concentration factor using extreme learning machine // Computational Materials Science. 2016. Vol.~125. Pp.~136--145. DOI: \url{10.1016/j.commatsci.2016.08.035}.
+
+\bibitem{tunsch2024} Tunsch P., Becker N., Schlecht B. Development of a workflow to build optimal machine learning models for stress concentration factor regression // Forschung im Ingenieurwesen. 2024. Vol.~88. DOI: \url{10.1007/s10010-024-00730-w}.
+
+\bibitem{lim2022} Lim S., Dhimole V. K., Kim Y., Cho C. Investigations for Design Estimation of an Anisotropic Polymer Matrix Composite Plate with a Central Circular Hole under Uniaxial Tension // Polymers. 2022. Vol.~14, no.~10. Art.~1977. DOI: \url{10.3390/polym14101977}.
+
+\end{thebibliography}
+
+\end{document}
