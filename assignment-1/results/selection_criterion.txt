@@ -1,1 +1,1 @@
-Choose the model with the smallest worst-case RMSE on the two held-out velocity regimes; break ties by mean RMSE. This measures transfer to unfamiliar regimes instead of random interpolation.
+Выбрать модель с наименьшим худшим RMSE на двух полностью отложенных скоростях внутри обучающей части; при равенстве сравнить средний RMSE, затем CV RMSE. Обычная кросс-валидация служит только диагностике.

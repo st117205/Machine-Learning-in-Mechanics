@@ -1,0 +1,11 @@
+{
+  "seed": 42,
+  "final_test_size": 0.2,
+  "n_work": 1202,
+  "n_test": 301,
+  "selected_model": "ridge_poly2",
+  "selected_params": "{'model__alpha': 0.01}",
+  "cv_best_model": "poly3_physical",
+  "target_scale": "log_pressure",
+  "selection_criterion": "Выбрать модель с наименьшим худшим RMSE на двух полностью отложенных скоростях внутри обучающей части; при равенстве сравнить средний RMSE, затем CV RMSE. Обычная кросс-валидация служит только диагностике."
+}
