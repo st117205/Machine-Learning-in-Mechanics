@@ -14,6 +14,12 @@ class TestReport(unittest.TestCase):
         self.assertIn("23.С02мм", text)
         self.assertNotIn("Выпускная квалификационная работа", text)
 
+    def test_generated_latex_has_no_placeholders(self):
+        text = (ROOT / "report" / "main.tex").read_text(encoding="utf-8")
+        self.assertNotIn("@@", text)
+        self.assertIn("SVR", text)
+        self.assertIn("МКЭ", text)
+
     def test_metrics_definitions(self):
         values = metrics([1.0, 2.0], [1.0, 2.0])
         self.assertAlmostEqual(values["rmse"], 0.0)

@@ -1,7 +1,12 @@
 """Генерация и сборка отчёта в шаблоне СПбГУ."""
 
+from __future__ import annotations
+
 import subprocess
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_DIR = ROOT / "report"
@@ -9,10 +14,7 @@ RESULTS_DIR = ROOT / "results"
 
 TEMPLATE = r"""\documentclass[a4paper,article,14pt]{extarticle}
 
-% Подключаем главный пакет со всем необходимым
 \usepackage{spbudiploma_tempora}
-
-% Подключаемые пакеты шаблона
 \usepackage{euscript}
 \usepackage{longtable}
 \usepackage{makecell}
@@ -29,69 +31,108 @@ TEMPLATE = r"""\documentclass[a4paper,article,14pt]{extarticle}
 
 \specialsection{Введение}
 
-Отверстие в растянутой пластине нарушает поток напряжений: у кромки напряжение выше номинального. Для изотропной бесконечной пластины Кирш получил $K_t=3$. У ортотропного материала этот коэффициент зависит от отношения модулей Юнга и сдвиговой жесткости. Пересчитывать каждый вариант в конечно-элементном пакете неудобно, поэтому я собрал аналитический набор и обучил модель, которая возвращает $K_t$ по упругим константам.
+Ранее постановка работы сводилась к приближению известной аналитической формулы: по упругим константам материала предсказывалось то же значение коэффициента концентрации напряжений, которое сначала вычислялось по формуле Лехницкого. Такая задача тривиальна, потому что метки и признаки связаны детерминированным выражением, а ошибка модели измеряет только точность аппроксимации гладкой функции.
 
-За основу я взял формулы из приложенных работ: решение Кирша и формулу Лехницкого для ортотропной пластины. Отдельно проверил тот же подход на опубликованной выборке из 48 конечно-элементных расчётов прямоугольной пластины. Отличие от работы Ramírez Monares и Juárez (2024) в постановке: там признаками были геометрия $L/t$ и $w/r$, а здесь признаки описывают упругие свойства материала.
+В этой версии рассматривается пластина конечной ширины с круглым отверстием. Аналитическое решение для бесконечной пластины сохраняется как физическая база, а обучаемая модель предсказывает поправку к нему. Поправка получена по серии конечно-элементных расчётов, в которых менялись отношение диаметра отверстия к ширине пластины и упругие константы ортотропного материала. Так модель отвечает на содержательный вопрос: когда аналитическое решение перестаёт быть достаточно точным и какой выигрыш даёт машинное обучение.
 
 \section{Постановка задачи}
 
-Нужно предсказать безразмерный коэффициент концентрации напряжений
+Рассматривается прямоугольная пластина длиной $L$ и шириной $W$ с центральным круговым отверстием диаметра $d$. Растяжение приложено вдоль оси $x$ перемещениями на торцах. Оси материала совпадают с осями пластины: $E_x$ -- модуль вдоль нагрузки, $E_y$ -- поперечный модуль, $G_{xy}$ -- модуль сдвига, $\nu_{xy}$ -- коэффициент Пуассона.
+
+Коэффициент концентрации напряжений определяется как
 \begin{equation}
-    K_t = \frac{\sigma_{\max}}{\sigma_\infty}.
+    K_t = \frac{\sigma_{\max}}{\sigma_{\infty}},
     \label{eq:kt}
 \end{equation}
-В качестве признаков я взял три величины: $\log_{10}(E_x/E_y)$, $\log_{10}(E_x/G_{xy})$ и $\nu_{xy}$. Здесь $E_x$ -- модуль Юнга вдоль нагрузки, $E_y$ -- поперечный модуль, $G_{xy}$ -- модуль сдвига, $\nu_{xy}$ -- коэффициент Пуассона.
+где $\sigma_{\max}$ -- максимальное окружное напряжение у кромки отверстия, а $\sigma_{\infty}$ -- номинальное напряжение по неослабленному сечению, найденное по реакции на нагруженном торце.
 
-Задачи работы: собрать набор значений $K_t$ по аналитическим формулам, обучить SVR и сравнить его с простыми моделями, проверить метод на опубликованных данных и на значении для T700S из приложенного отчёта.
-
-\section{Исходные данные и формулы}
-
-Для изотропного случая решение Кирша даёт $K_t=3$ независимо от упругих констант. Для ортотропной пластины с осями материала, совпадающими с направлением растяжения, приложенный отчёт даёт формулу Лехницкого:
+Для бесконечной ортотропной пластины используется решение Лехницкого:
 \begin{equation}
-    K_t = 1 + \sqrt{2\left(\sqrt{\frac{E_x}{E_y}}-\nu_{xy}\right)+\frac{E_x}{G_{xy}}}.
+    K_t^{\infty} = 1 + \sqrt{2\left(\sqrt{\frac{E_x}{E_y}}-\nu_{xy}\right)+\frac{E_x}{G_{xy}}}.
     \label{eq:lehnitskii}
 \end{equation}
-При $E_x=E_y=E$ и $G_{xy}=E/[2(1+\nu_{xy})]$ выражение переходит в $K_t=3$, поэтому изотропные точки можно использовать как контроль.
+При $E_x=E_y$ и $G_{xy}=E/[2(1+\nu_{xy})]$ оно переходит в решение Кирша $K_t=3$. Конечная ширина пластины и граничные условия не входят в формулу~\eqref{eq:lehnitskii}, поэтому имеет смысл обучать остаток
+\begin{equation}
+    r = K_t^{FEM} - K_t^{\infty},
+    \qquad
+    \widehat K_t = K_t^{\infty} + \hat r .
+    \label{eq:residual}
+\end{equation}
 
-Аналитический набор состоит из @@N_TOTAL@@ точек. Из них @@N_ORTHO@@ точек получены методом латинского гиперкуба, а @@N_ISO@@ изотропных точек добавлены отдельно. Диапазоны признаков: $E_x/E_y$ от @@R_MIN@@ до @@R_MAX@@, $E_x/G_{xy}$ от @@G_MIN@@ до @@G_MAX@@, $\nu_{xy}$ от @@NU_MIN@@ до @@NU_MAX@@. Все точки удовлетворяют условию положительной определенности плоского закона Гука $\nu_{xy}^2<E_x/E_y$. Целевая величина меняется от @@KT_MIN@@ до @@KT_MAX@@.
+Признаки модели: $\log_{10}(E_x/E_y)$, $\log_{10}(E_x/G_{xy})$, $\nu_{xy}$ и $d/W$. Метка -- $K_t^{FEM}$. Простая модель-база -- линейная регрессия того же остатка; дополнительный контрольный вариант -- полное отсутствие поправки, то есть чистая аналитическая формула.
+
+\section{Конечно-элементная модель}
+
+Расчётная область строится в полярных координатах с центром в отверстия. Внутренняя граница -- точная окружность, внешняя -- стороны прямоугольника. Использованы треугольные элементы с постоянной деформацией и плоское напряжённое состояние. Радиальные слои сгущены к кромке отверстия по логарифмическому закону. На торцах $x=\pm L/2$ заданы симметричные перемещения, нижняя средняя точка закреплена от вертикального смещения для устранения жёсткого движения.
+
+За один расчёт сохранялись $K_t^{FEM}$, номинальное и максимальное напряжения, число узлов и элементов. Сходимость проверена на типовом варианте $d/W=0{,}26$, $E_x/E_y\approx 5$, $E_x/G_{xy}\approx 6$, $\nu_{xy}\approx 0{,}25$ при четырёх измельчениях сетки.
 
 \begin{table}[ht]
 \centering
-\caption{Состав наборов данных}
-\begin{tabular}{lccc}
+\caption{Сходимость расчётного коэффициента при измельчении сетки}
+\begin{tabular}{lcccc}
 \hline
-Набор & Число точек & Признаки & Интервал $K_t$ \\
+Сетка & Узлы & Элементы & $K_t$ & Изменение \\
 \hline
-Аналитический & @@N_TOTAL@@ & $\log_{10}(E_x/E_y)$, $\log_{10}(E_x/G_{xy})$, $\nu_{xy}$ & @@KT_MIN@@--@@KT_MAX@@ \\
-Литературный FEM & @@N_LIT@@ & $L/t$, $w/r$ & 2,49--2,68 \\
+@@MESH_ROWS@@\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{../results/figures/mesh_convergence.pdf}
+\caption{Зависимость $K_t$ от числа узлов сетки}
+\label{fig:mesh}
+\end{figure}
+
+Для рабочей сетки принято @@MESH_NR@@ радиальных слоёв и @@MESH_NA@@ угловых интервалов в квадранте; на ней $K_t=$@@KT_SELECTED@@. При переходе к наиболее густой сетке результат меняется ещё на @@MESH_LAST_CHANGE@@ и составляет @@KT_FINEST@@. Выбранная сетка используется во всей серии как компромисс между точностью и временем расчёта. Решение Кирша для малого отверстия служит дополнительной контрольной точкой: при $d/W \to 0$ расчётное $K_t$ стремится к трём для изотропного материала.
+
+\section{Данные}
+
+Материалы выбраны латинским гиперкубом: @@N_LHS@@ ортотропных сочетаний в диапазонах $E_x/E_y$ от @@R_MIN@@ до @@R_MAX@@, $E_x/G_{xy}$ от @@G_MIN@@ до @@G_MAX@@ и $\nu_{xy}$ от @@NU_MIN@@ до @@NU_MAX@@. Добавлены @@N_ISO@@ изотропных контрольных материала. Для каждого материала рассчитаны @@N_RATIOS@@ значений $d/W$ от @@RATIO_MIN@@ до @@RATIO_MAX@@. Всего получено @@N_TOTAL@@ МКЭ-решений.
+
+\begin{table}[ht]
+\centering
+\caption{Состав расчётной выборки}
+\begin{tabular}{lcc}
+\hline
+Величина & Число & Диапазон \\
+\hline
+Материалы & @@N_MATERIALS@@ & $E_x/E_y$: @@R_MIN@@--@@R_MAX@@ \\
+Ортотропные / изотропные & @@N_LHS@@ / @@N_ISO@@ & $\nu_{xy}$: @@NU_MIN@@--@@NU_MAX@@ \\
+Отношения $d/W$ & @@N_RATIOS@@ & @@RATIO_MIN@@--@@RATIO_MAX@@ \\
+МКЭ-решения & @@N_TOTAL@@ & $K_t^{FEM}$: @@KT_FEM_MIN@@--@@KT_FEM_MAX@@ \\
 \hline
 \end{tabular}
 \end{table}
 
-Зависимость целевой величины от первых двух признаков при фиксированном $\nu_{xy}$ показана на рисунке~\ref{fig:surface}. Поверхность гладкая, но нелинейная, поэтому линейная модель здесь заведомо грубее.
+Аналитическая база для той же выборки меняется от @@KT_INF_MIN@@ до @@KT_INF_MAX@@. Поправка $r$ находится в пределах от @@RESID_MIN@@ до @@RESID_MAX@@, то есть может иметь разные знаки. Это важно: модель обучается не на «ещё одной формуле», а на разности между формулой и расчётом.
 
 \begin{figure}[ht]
 \centering
 \includegraphics[width=0.85\textwidth]{../results/figures/kt_surface.pdf}
-\caption{Значения $K_t$ по формуле~\eqref{eq:lehnitskii} при $\nu_{xy}=0{,}28$}
+\caption{Коэффициент $K_t$ по данным МКЭ в координатах $d/W$ и $\log_{10}(E_x/E_y)$}
 \label{fig:surface}
 \end{figure}
 
-\section{Метод}
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.85\textwidth]{../results/figures/correction_surface.pdf}
+\caption{Поправка $r=K_t^{FEM}-K_t^{\infty}$ для той же выборки}
+\label{fig:correction}
+\end{figure}
 
-Я использовал SVR с гауссовым ядром. Признаки стандартизованы, так как логарифмические отношения и коэффициент Пуассона имеют разный масштаб. Параметр $\gamma$ зафиксирован по числу признаков, а $C$ и $\epsilon$ подобраны перебором по пяти блокам на обучающей части. Отложенная доля @@N_TEST@@ точек в подборе не участвовала. Настройки свелись к $C=@@BEST_C@@$, $\epsilon=@@BEST_EPS@@$.
+\section{Метод обучения}
 
-Для сравнения взяты линейная регрессия, полином второй степени с гребневой регуляризацией и случайный лес. Качество оценено по RMSE, MAE, MAPE и $R^2$ на отложенной доле. Привлекать более сложные модели не было нужды: формула задаёт гладкую зависимость от трёх признаков.
+Отложенная доля составляет @@N_TEST@@ из @@N_TOTAL@@ решений; она не участвует ни в подборе гиперпараметров, ни в обучении. SVR с гауссовым ядром предсказывает остаток~\eqref{eq:residual}; признаки стандартизованы внутри конвейера. Параметры $C$ и $\epsilon$ подобраны пятиблочной перекрёстной проверкой только на обучающей части из @@N_TRAIN@@ точек. Лучшие значения: $C=@@BEST_C@@$, $\epsilon=@@BEST_EPS@@$; ошибка перекрёстной проверки RMSE равна @@CV_RMSE@@.
 
-На опубликованной выборке из 48 точек признаки другие, поэтому отдельно обучен SVR с признаками $L/t$ и $w/r$. Оценка сделана по схеме <<один против всех>>: каждая точка по очереди служила контролем, а параметры были теми же, что и в основном расчёте.
+Для сравнения использованы две более простые стратегии. Линейная регрессия предсказывает тот же остаток по тем же четырём признакам. Второй контроль -- аналитическая формула без поправки. Качество оценивается по RMSE, MAE, MAPE и $R^2$ итогового $K_t$ на отложенной доле.
 
 \section{Результаты}
 
-SVR дал RMSE @@SVR_RMSE@@, MAE @@SVR_MAE@@, MAPE @@SVR_MAPE@@~\% и $R^2=@@SVR_R2@@$ на отложенной доле. Полином второй степени уступает по RMSE примерно в @@POLY_RATIO@@ раза, случайный лес -- в @@RF_RATIO@@ раза, линейная регрессия -- в @@LIN_RATIO@@ раза. Точность SVR объясняется тем, что метки рассчитаны по гладкой аналитической формуле от тех же признаков.
-
 \begin{table}[ht]
 \centering
-\caption{Качество моделей на отложенной доле аналитического набора}
+\caption{Качество итогового прогноза $K_t$ на отложенной доле}
 \begin{tabular}{lcccc}
 \hline
 Модель & RMSE & MAE & MAPE, \% & $R^2$ \\
@@ -100,42 +141,56 @@ SVR дал RMSE @@SVR_RMSE@@, MAE @@SVR_MAE@@, MAPE @@SVR_MAPE@@~\% и $R^2=@@SV
 \end{tabular}
 \end{table}
 
-\begin{figure}[ht]
-\centering
-\includegraphics[width=0.95\textwidth]{../results/figures/svr_fit.pdf}
-\caption{Предсказание SVR и остатки на отложенной доле}
-\label{fig:svr}
-\end{figure}
-
-Для T700S из приложенного отчёта ($E_1=230$~ГПа, $E_2=15$~ГПа, $G_{12}=24$~ГПа, $\nu_{12}=0{,}28$) формула~\eqref{eq:lehnitskii} при нагрузке вдоль волокон даёт $K_t=@@T700_ANALYTIC@@$. В таблице FEM того же отчёта для $\alpha=0^\circ$ указано $K_t=@@T700_FEM@@$. Разница составляет @@T700_DIFF@@~\%. Это близкое совпадение для другой модели пластины, где есть конечная ширина и граничные условия.
-
-\section{Проверка на опубликованной выборке}
-
-На 48 точках FEM из работы Ramírez Monares и Juárez (2024) тот же SVR показал RMSE @@LIT_RMSE@@, MAE @@LIT_MAE@@, MAPE @@LIT_MAPE@@~\% и $R^2=@@LIT_R2@@$. В статье для SVR приведены RMSE около 0,01 и $R^2=0{,}92$ при пятиблочной перекрёстной проверке. Порядок ошибок совпадает; различие объясняется другой нормализацией признаков и схемой контроля.
+Аналитическая формула без поправки даёт RMSE @@ANALYTIC_RMSE@@ и MAE @@ANALYTIC_MAE@@. Линейная регрессия поправки снижает RMSE до @@LINEAR_RMSE@@. SVR даёт RMSE @@SVR_RMSE@@, то есть выигрыш по RMSE примерно в @@SVR_GAIN@@ раза относительно аналитики. По самой поправке RMSE составил @@CORR_LINEAR_RMSE@@ у линейной модели и @@CORR_SVR_RMSE@@ у SVR.
 
 \begin{figure}[ht]
 \centering
-\includegraphics[width=0.75\textwidth]{../results/figures/literature_loo.pdf}
-\caption{Проверка SVR на опубликованных 48 точках FEM}
-\label{fig:lit}
+\includegraphics[width=0.95\textwidth]{../results/figures/parity.pdf}
+\caption{Сравнение аналитики, линейной поправки и SVR с МКЭ на отложенной доле}
+\label{fig:parity}
 \end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{Ошибка по отношениям $d/W$ на отложенной доле}
+\begin{tabular}{lccccc}
+\hline
+$d/W$ & Точек & MAE аналитика & MAE лин. & MAE SVR & Доля $>5\%$ аналитика \\
+\hline
+@@ERROR_ROWS@@\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{../results/figures/error_by_ratio.pdf}
+\caption{Средняя абсолютная ошибка итогового $K_t$ для каждого отношения $d/W$}
+\label{fig:error}
+\end{figure}
+
+\section{Когда аналитическое решение недостаточно точно}
+
+На отложенной доле доля вариантов с относительной ошибкой аналитики более 5\% составила @@ANALYTIC_GT5@@. После SVR-поправки такая доля равна @@SVR_GT5@@. Поправка SVR точнее аналитики для @@SVR_BETTER@@ доли наблюдений; линейная поправка -- для @@LINEAR_BETTER@@. Наибольшая польза от ML ожидается при больших отношениях $d/W$ и значительной анизотропии, где конечная ширина и граничные условия сильнее искажают поле напряжений по сравнению с бесконечной пластиной.
+
+При малых $d/W$ аналитическая формула близка к расчёту, и поправка почти нулевая. В этом режиме сложная модель не нужна: её выигрыш не компенсирует затрат на расчёт и обучение. Это граница полезности метода, а не утверждение о его универсальности.
 
 \specialsection{Выводы}
 
 \begin{enumerate}
-    \item SVR предсказывает аналитический $K_t$ на отложенной доле с RMSE @@SVR_RMSE@@ и $R^2=@@SVR_R2@@$.
-    \item Среди четырёх моделей SVR лучший: следующий результат у полинома второй степени, RMSE @@POLY_RMSE@@.
-    \item На опубликованной выборке из 48 точек FEM получено $R^2=@@LIT_R2@@$ при RMSE @@LIT_RMSE@@.
-    \item Для T700S аналитическое значение $K_t=@@T700_ANALYTIC@@$ отличается от FEM-значения @@T700_FEM@@ на @@T700_DIFF@@~\%.
+    \item Построена серия из @@N_TOTAL@@ МКЭ-расчётов пластины конечной ширины с круглым отверстием при изменении $d/W$ и упругих констант ортотропного материала.
+    \item Аналитическое решение Лехницкого использовано как база, а SVR обучен предсказывать поправку к нему; простая линейная модель и формула без поправки служат базовыми вариантами.
+    \item SVR снизил RMSE итогового $K_t$ на отложенной доле с @@ANALYTIC_RMSE@@ до @@SVR_RMSE@@; линейная регрессия дала RMSE @@LINEAR_RMSE@@.
+    \item Доля точек, где аналитика ошибается более чем на 5\%, равна @@ANALYTIC_GT5@@; после поправки SVR -- @@SVR_GT5@@.
 \end{enumerate}
 
 \specialsection{Ограничения и дальнейшая работа}
 
 \begin{itemize}
-    \item Метки основного набора рассчитаны по аналитической формуле. Модель наследует её границы: бесконечная пластина, линейная упругость, свободный круговой вырез.
-    \item Угол волокон не вошёл в признаки. Четыре значения из приложенного отчёта использованы только как наблюдение, не как обучающая выборка.
-    \item Настройки выбирались на данных, сгенерированных по тем же формулам. Проверка на новых конечно-элементных расчётах -- следующий шаг.
-    \item Опубликованная выборка описывает геометрию конечной пластины и не переносит модель на другие материалы.
+    \item Использован плоский случай, линейная упругость и идеальное круглое отверстие без концентраторов и начальных напряжений.
+    \item Сетка и граничные условия фиксированы; сходимость показана на одном типовом варианте, а не для каждой точки выборки.
+    \item Модель предсказывает поправку только внутри исследованных диапазонов $d/W$ и упругих отношений; экстраполяция за их пределы не проверена.
+    \item Обучающая и отложенная выборки получены одним и тем же решателем, поэтому ошибка не включает погрешность реального эксперимента или другого пакета МКЭ.
+    \item Дальнейшая работа -- проверить поправку на независимых расчётах и пластинках с другими схемами нагружения.
 \end{itemize}
 
 \begin{thebibliography}{1}
@@ -166,11 +221,12 @@ SVR дал RMSE @@SVR_RMSE@@, MAE @@SVR_MAE@@, MAPE @@SVR_MAPE@@~\% и $R^2=@@SV
 
 def fmt(value, digits=3):
     """Десятичная запятая для типографского текста."""
+    if value is None or pd.isna(value):
+        return "--"
     return f"{float(value):.{digits}f}".replace(".", ",")
 
 
-def write_latex(context):
-    """Записать основной файл отчёта."""
+def _model_rows(context):
     rows = []
     for name in context["model_order"]:
         m = context["metrics"][name]
@@ -178,50 +234,88 @@ def write_latex(context):
             f"{name} & {fmt(m['rmse'], 4)} & {fmt(m['mae'], 4)} & "
             f"{fmt(m['mape'], 2)} & {fmt(m['r2'], 5)} \\\\"
         )
+    return "\n".join(rows)
+
+
+def _mesh_rows(context):
+    frame = context["mesh_frame"]
+    rows = []
+    for i, (_, row) in enumerate(frame.iterrows()):
+        change = "--" if i == 0 else fmt(row["delta_prev"], 3)
+        label = f"{int(row['nr'])} x {int(row['na_per_quadrant'])}"
+        rows.append(
+            f"{label} & {int(row['n_nodes'])} & {int(row['n_elements'])} & "
+            f"{fmt(row['kt_fem'], 3)} & {change} \\\\"
+        )
+    return "\n".join(rows)
+
+
+def _error_rows(context):
+    rows = []
+    for _, row in context["error_by_ratio"].iterrows():
+        rows.append(
+            f"{fmt(row['d_over_w'], 2)} & {int(row['n'])} & "
+            f"{fmt(row['analytic_mae'], 3)} & {fmt(row['linear_mae'], 3)} & "
+            f"{fmt(row['svr_mae'], 3)} & {fmt(row['analytic_error_gt5pct'] * 100, 1)} \\\\"
+        )
+    return "\n".join(rows)
+
+
+def write_latex(context):
+    """Записать основной файл отчёта."""
+    analytic = context["metrics"]["Аналитика без поправки"]
+    linear = context["metrics"]["Линейная регрессия поправки"]
+    svr = context["metrics"]["SVR (RBF) поправки"]
 
     replacements = {
         "@@N_TOTAL@@": str(context["n_total"]),
-        "@@N_ORTHO@@": str(context["n_ortho"]),
-        "@@N_ISO@@": str(context["n_iso"]),
-        "@@N_LIT@@": str(context["n_lit"]),
-        "@@N_TEST@@": str(context["n_test"]),
-        "@@R_MIN@@": fmt(context["r_min"], 2),
-        "@@R_MAX@@": fmt(context["r_max"], 2),
-        "@@G_MIN@@": fmt(context["g_min"], 0),
-        "@@G_MAX@@": fmt(context["g_max"], 0),
+        "@@N_MATERIALS@@": str(context["n_materials"]),
+        "@@N_LHS@@": str(context["n_lhs_materials"]),
+        "@@N_ISO@@": str(context["n_isotropic_materials"]),
+        "@@N_RATIOS@@": str(context["n_ratios"]),
+        "@@RATIO_MIN@@": fmt(context["ratio_min"], 2),
+        "@@RATIO_MAX@@": fmt(context["ratio_max"], 2),
+        "@@R_MIN@@": fmt(context["ex_ey_min"], 2),
+        "@@R_MAX@@": fmt(context["ex_ey_max"], 2),
+        "@@G_MIN@@": fmt(context["ex_g_min"], 1),
+        "@@G_MAX@@": fmt(context["ex_g_max"], 1),
         "@@NU_MIN@@": fmt(context["nu_min"], 2),
         "@@NU_MAX@@": fmt(context["nu_max"], 2),
-        "@@KT_MIN@@": fmt(context["kt_min"], 2),
-        "@@KT_MAX@@": fmt(context["kt_max"], 2),
-        "@@BEST_C@@": fmt(context["best_params"]["C"], 0),
-        "@@BEST_EPS@@": fmt(context["best_params"]["epsilon"], 3),
-        "@@MODEL_ROWS@@": "\n".join(rows),
-        "@@POLY_RATIO@@": fmt(context["poly_ratio"], 1),
-        "@@RF_RATIO@@": fmt(context["rf_ratio"], 1),
-        "@@LIN_RATIO@@": fmt(context["lin_ratio"], 1),
-        "@@T700_ANALYTIC@@": fmt(context["t700_analytic"], 2),
-        "@@T700_FEM@@": fmt(context["t700_fem"], 2),
-        "@@T700_DIFF@@": fmt(context["t700_diff"], 1),
-        "@@LIT_RMSE@@": fmt(context["lit_metrics"]["rmse"], 4),
-        "@@LIT_MAE@@": fmt(context["lit_metrics"]["mae"], 4),
-        "@@LIT_MAPE@@": fmt(context["lit_metrics"]["mape"], 2),
-        "@@LIT_R2@@": fmt(context["lit_metrics"]["r2"], 5),
+        "@@KT_INF_MIN@@": fmt(context["kt_infinite_min"], 2),
+        "@@KT_INF_MAX@@": fmt(context["kt_infinite_max"], 2),
+        "@@KT_FEM_MIN@@": fmt(context["kt_fem_min"], 2),
+        "@@KT_FEM_MAX@@": fmt(context["kt_fem_max"], 2),
+        "@@RESID_MIN@@": fmt(context["residual_min"], 3),
+        "@@RESID_MAX@@": fmt(context["residual_max"], 3),
+        "@@N_TRAIN@@": str(context["n_train"]),
+        "@@N_TEST@@": str(context["n_test"]),
+        "@@BEST_C@@": fmt(context["best_C"], 0),
+        "@@BEST_EPS@@": fmt(context["best_epsilon"], 2),
+        "@@CV_RMSE@@": fmt(context["cv_rmse"], 4),
+        "@@MODEL_ROWS@@": _model_rows(context),
+        "@@MESH_ROWS@@": _mesh_rows(context),
+        "@@ERROR_ROWS@@": _error_rows(context),
+        "@@MESH_NR@@": str(context["mesh"]["selected_nr"]),
+        "@@MESH_NA@@": str(context["mesh"]["selected_na_per_quadrant"]),
+        "@@MESH_LAST_CHANGE@@": fmt(context["mesh"]["last_change"], 3),
+        "@@KT_SELECTED@@": fmt(context["mesh"]["kt_selected"], 3),
+        "@@KT_FINEST@@": fmt(context["mesh"]["kt_finest"], 3),
+        "@@ANALYTIC_RMSE@@": fmt(analytic["rmse"], 4),
+        "@@ANALYTIC_MAE@@": fmt(analytic["mae"], 4),
+        "@@LINEAR_RMSE@@": fmt(linear["rmse"], 4),
+        "@@SVR_RMSE@@": fmt(svr["rmse"], 4),
+        "@@SVR_GAIN@@": fmt(analytic["rmse"] / svr["rmse"], 1),
+        "@@CORR_LINEAR_RMSE@@": fmt(context["correction_metrics"]["Линейная регрессия поправки"]["rmse"], 4),
+        "@@CORR_SVR_RMSE@@": fmt(context["correction_metrics"]["SVR (RBF) поправки"]["rmse"], 4),
+        "@@ANALYTIC_GT5@@": fmt(context["analytic_error_gt5pct"] * 100, 1),
+        "@@SVR_GT5@@": fmt(context["svr_error_gt5pct"] * 100, 1),
+        "@@SVR_BETTER@@": fmt(context["svr_better_fraction"] * 100, 1),
+        "@@LINEAR_BETTER@@": fmt(context["linear_better_fraction"] * 100, 1),
     }
-    for name, prefix in [
-        ("SVR (RBF)", "SVR"),
-        ("Полином 2-й степени", "POLY"),
-        ("Случайный лес", "RF"),
-        ("Линейная регрессия", "LIN"),
-    ]:
-        m = context["metrics"][name]
-        replacements[f"@@{prefix}_RMSE@@"] = fmt(m["rmse"], 4)
-        replacements[f"@@{prefix}_MAE@@"] = fmt(m["mae"], 4)
-        replacements[f"@@{prefix}_MAPE@@"] = fmt(m["mape"], 2)
-        replacements[f"@@{prefix}_R2@@"] = fmt(m["r2"], 5)
 
     text = TEMPLATE
     for key, value in replacements.items():
-        text = text.replace(key, value)
+        text = text.replace(key, str(value))
 
     target = REPORT_DIR / "main.tex"
     target.write_text(text, encoding="utf-8")

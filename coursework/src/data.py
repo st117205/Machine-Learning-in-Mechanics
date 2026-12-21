@@ -1,19 +1,27 @@
-"""Формирование аналитического набора и загрузка опубликованных данных."""
+"""Формирование конечно-элементной выборки и аналитической базовой модели."""
+
+from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
 from scipy.stats import qmc
 
+from . import fem
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
 
-FEATURES = ["log10_Ex_Ey", "log10_Ex_Gxy", "nu_xy"]
+FEATURES = ["log10_Ex_Ey", "log10_Ex_Gxy", "nu_xy", "d_over_w"]
+RATIOS = np.array([0.10, 0.18, 0.26, 0.34, 0.42, 0.50], dtype=float)
+N_LHS_MATERIALS = 12
+SEED = 42
 
 
 def lehnitskii_kt(ex_ey, ex_gxy, nu_xy):
-    """ККН для ортотропной пластины при совпадении осей материала и нагрузки."""
+    """ККН бесконечной ортотропной пластины по формуле Лехницкого."""
     ex_ey = np.asarray(ex_ey, dtype=float)
     ex_gxy = np.asarray(ex_gxy, dtype=float)
     nu_xy = np.asarray(nu_xy, dtype=float)
@@ -24,71 +32,91 @@ def lehnitskii_kt(ex_ey, ex_gxy, nu_xy):
 
 
 def kirsch_kt(nu_xy):
-    """Изотропный предел: K_t = 3 при любой нормальной Пуассона."""
+    """Изотропный предел: K_t = 3 при любой коэффициенте Пуассона."""
     return np.full(np.shape(nu_xy), 3.0, dtype=float)
 
 
-def generate_analytic(n_orthotropic=600, seed=42):
-    """Генерация аналитического набора методом латинского гиперкуба."""
+def material_grid(n_lhs: int = N_LHS_MATERIALS, seed: int = SEED):
+    """Материалы латинским гиперкубом плюс четыре изотропных контроля."""
     sampler = qmc.LatinHypercube(d=3, seed=seed)
-    unit = sampler.random(n_orthotropic)
+    unit = sampler.random(n_lhs)
 
     log_ey = -0.6 + 1.8 * unit[:, 0]
     log_g = np.log10(2.0) + (np.log10(20.0) - np.log10(2.0)) * unit[:, 1]
     nu = 0.05 + 0.35 * unit[:, 2]
 
-    ex_ey = np.power(10.0, log_ey)
-    ex_gxy = np.power(10.0, log_g)
-    kt = lehnitskii_kt(ex_ey, ex_gxy, nu)
-
-    ortho = pd.DataFrame(
-        {
-            "regime": "ортотропия",
-            "Ex_Ey": ex_ey,
-            "Ex_Gxy": ex_gxy,
-            "nu_xy": nu,
-            "log10_Ex_Ey": log_ey,
-            "log10_Ex_Gxy": log_g,
-            "Kt": kt,
-        }
-    )
+    lhs = pd.DataFrame({
+        "regime": "ортотропия",
+        "Ex_Ey": np.power(10.0, log_ey),
+        "Ex_Gxy": np.power(10.0, log_g),
+        "nu_xy": nu,
+        "log10_Ex_Ey": log_ey,
+        "log10_Ex_Gxy": log_g,
+    })
 
     iso_nu = np.array([0.10, 0.20, 0.30, 0.40])
-    iso = pd.DataFrame(
-        {
-            "regime": "изотропия",
-            "Ex_Ey": np.ones(4),
-            "Ex_Gxy": 2.0 * (1.0 + iso_nu),
-            "nu_xy": iso_nu,
-            "log10_Ex_Ey": np.zeros(4),
-            "log10_Ex_Gxy": np.log10(2.0 * (1.0 + iso_nu)),
-            "Kt": kirsch_kt(iso_nu),
-        }
-    )
-
-    return pd.concat([ortho, iso], ignore_index=True)
+    isotropic = pd.DataFrame({
+        "regime": "изотропия",
+        "Ex_Ey": np.ones(len(iso_nu)),
+        "Ex_Gxy": 2.0 * (1.0 + iso_nu),
+        "nu_xy": iso_nu,
+        "log10_Ex_Ey": np.zeros(len(iso_nu)),
+        "log10_Ex_Gxy": np.log10(2.0 * (1.0 + iso_nu)),
+    })
+    return pd.concat([lhs, isotropic], ignore_index=True)
 
 
-def write_analytic(path=None):
-    """Записать аналитический набор в CSV."""
-    frame = generate_analytic()
-    target = Path(path) if path else DATA_DIR / "analytic_samples.csv"
+def generate_fem_dataset(n_lhs: int = N_LHS_MATERIALS, seed: int = SEED,
+                         ratios: Optional[np.ndarray] = None,
+                         nr: int = fem.MESH_NR,
+                         na_per_quadrant: int = fem.MESH_NA_PER_QUADRANT):
+    """Провести серию МКЭ-расчётов и посчитать поправку к аналитике."""
+    ratios = RATIOS if ratios is None else np.asarray(ratios, dtype=float)
+    materials = material_grid(n_lhs, seed)
+    rows = []
+
+    for _, material in materials.iterrows():
+        for ratio in ratios:
+            result = fem.solve_plate(
+                ratio=float(ratio),
+                ex_ey=float(material["Ex_Ey"]),
+                ex_gxy=float(material["Ex_Gxy"]),
+                nu_xy=float(material["nu_xy"]),
+                nr=nr,
+                na_per_quadrant=na_per_quadrant,
+            )
+            base = float(lehnitskii_kt(
+                material["Ex_Ey"], material["Ex_Gxy"], material["nu_xy"]
+            ))
+            rows.append({
+                "regime": material["regime"],
+                "d_over_w": float(ratio),
+                "Ex_Ey": float(material["Ex_Ey"]),
+                "Ex_Gxy": float(material["Ex_Gxy"]),
+                "nu_xy": float(material["nu_xy"]),
+                "log10_Ex_Ey": float(material["log10_Ex_Ey"]),
+                "log10_Ex_Gxy": float(material["log10_Ex_Gxy"]),
+                "kt_infinite": base,
+                "kt_fem": result["kt_fem"],
+                "residual": result["kt_fem"] - base,
+                "sigma_gross_mpa": result["sigma_gross_mpa"],
+                "sigma_max_mpa": result["sigma_max_mpa"],
+                "n_nodes": result["n_nodes"],
+                "n_elements": result["n_elements"],
+            })
+
+    return pd.DataFrame(rows)
+
+
+def write_fem_dataset(path: Optional[Path] = None, **kwargs):
+    """Записать расчётную выборку в CSV и вернуть её."""
+    frame = generate_fem_dataset(**kwargs)
+    target = Path(path) if path else DATA_DIR / "fem_dataset.csv"
     target.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(target, index=False, float_format="%.6f")
     return frame
 
 
-def load_literature_fem():
-    """48 точек FEM из таблицы 17.7 работы Ramírez Monares и Juárez (2024)."""
-    return pd.read_csv(DATA_DIR / "literature_fem_48.csv")
-
-
-def load_t700s_fem():
-    """Значения K_t по приложенному отчёту для T700S при разных углах волокон."""
-    return pd.DataFrame(
-        {
-            "alpha_deg": [0, 30, 60, 90],
-            "sigma_max_pa": [527997, 490355, 376915, 236603],
-            "Kt_fem": [5.28, 4.90, 3.77, 2.37],
-        }
-    )
+def load_fem_dataset(path: Optional[Path] = None):
+    target = Path(path) if path else DATA_DIR / "fem_dataset.csv"
+    return pd.read_csv(target)
