@@ -35,11 +35,14 @@ def make_splits(x: pd.DataFrame, y: pd.Series, ts: pd.Series):
     x_train, x_test, y_train, y_test, idx_train, idx_test = train_test_split(
         x, y, idx, test_size=0.2, random_state=RANDOM_STATE, stratify=y
     )
-    # Chronological split: earliest 80% train, latest 20% test.
-    order = np.argsort(ts.values.astype("datetime64[ns]"))
+    # Хронологическое разбиение. Наблюдения с одинаковой меткой времени
+    # относятся к одной партии и не разделяются между обучением и тестом.
+    order = np.argsort(ts.values.astype("datetime64[ns]"), kind="stable")
+    times = ts.values[order]
     cut = int(len(order) * 0.8)
-    time_train_idx = pd.Index(order[:cut])
-    time_test_idx = pd.Index(order[cut:])
+    boundary = times[cut]
+    time_train_idx = pd.Index(order[times < boundary])
+    time_test_idx = pd.Index(order[times >= boundary])
     return {
         "x_train": x_train,
         "x_test": x_test,

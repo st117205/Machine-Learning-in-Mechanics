@@ -1,0 +1,4 @@
+method,params,n_clusters,cluster_sizes,noise_share,n_noise,silhouette,davies_bouldin,calinski_harabasz,ari_fail,max_fail_share,max_fail_cluster,max_fail_cluster_n,noise_fail_share,stability_ari
+KMeans,{'k': 2},2,"999, 1",0.0,0,0.9009088955255941,0.06856942469843519,,-0.0018470127716735405,0.06006006006006006,0,999,,0.5996245306633292
+Иерархия Варда,{'k': 2},2,"999, 1",0.0,0,0.9009088955255941,0.06856942469843519,,-0.0018470127716735405,0.06006006006006006,0,999,,0.9
+DBSCAN,"{'eps': 1.5475, 'min_samples': 16}",1,940,0.06,60,,,,,0.0574468085106383,0,940,0.1,0.9901306662962318

@@ -1,0 +1,11 @@
+{
+  "n_objects": 1567,
+  "n_raw_features": 590,
+  "n_constant": 116,
+  "mean_missing": 0.055716070460430825,
+  "max_missing": 0.9066241021548284,
+  "outlier_cell_share": 0.05484390206121342,
+  "n_outlier_features": 144,
+  "n_duplicate_timestamp_rows": 65,
+  "n_common_features": 50
+}

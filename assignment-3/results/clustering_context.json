@@ -1,0 +1,39 @@
+{
+  "n_objects": 1000,
+  "sampling": "fixed random subset of training rows, RANDOM_STATE=42, sorted indices",
+  "n_latent_components": 8,
+  "latent_scaling": "StandardScaler fitted on the same subsample",
+  "min_samples_dbscan": 16,
+  "min_samples_rule": "2 × число латентных координат, но не менее 5",
+  "eps_grid": [
+    0.9929,
+    1.0508,
+    1.1285,
+    1.2344,
+    1.5475
+  ],
+  "eps_rule": "квантили 0,50—0,90 расстояния до k-го соседа, выбор по силуэту на нешумовых точках",
+  "selection": {
+    "KMeans": {
+      "params": {
+        "k": 2
+      },
+      "score": 0.9009088955255941
+    },
+    "Иерархия Варда": {
+      "params": {
+        "k": 2
+      },
+      "score": 0.9009088955255941
+    },
+    "DBSCAN": {
+      "params": {
+        "eps": 1.5475,
+        "min_samples": 16
+      },
+      "score": -0.06
+    }
+  },
+  "bootstrap_repeats": 10,
+  "seed": 42
+}

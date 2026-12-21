@@ -14,6 +14,7 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
+from sklearn.preprocessing import StandardScaler
 
 
 def scores_from_estimator(model, X):
@@ -128,3 +129,25 @@ def threshold_curve(y_true, scores):
             "balanced_accuracy": balanced_accuracy_score(y_true, pred),
         })
     return pd.DataFrame(rows)
+
+
+def fit_evaluation_scaler(X_train):
+    """Масштаб, в котором сравниваются исходные и восстановленные признаки."""
+    return StandardScaler().fit(np.asarray(X_train, dtype=float))
+
+
+def standardized_reconstruction_mse(X_original, X_reconstructed, scaler) -> np.ndarray:
+    """MSE по строкам после приведения обеих матриц к одной шкале.
+
+    Масштаб берётся только по обучающей части. Все методы сжатия сравниваются
+    в одних и тех же стандартизованных единицах, независимо от того, было ли
+    стандартизовано само сжатие.
+    """
+    original = np.asarray(X_original, dtype=float)
+    reconstructed = np.asarray(X_reconstructed, dtype=float)
+    if original.shape != reconstructed.shape:
+        raise ValueError("Исходные и восстановленные данные должны иметь форму")
+    return np.mean(
+        (scaler.transform(original) - scaler.transform(reconstructed)) ** 2,
+        axis=1,
+    )

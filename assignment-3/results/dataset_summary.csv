@@ -1,2 +1,2 @@
 n_total,n_features_raw,n_features_after_const,n_fail,fail_share,train_rows,test_rows,time_train_rows,time_test_rows,time_test_fail_share
-1567,590,474,104,0.06636885768985322,1253,314,1253,314,0.03184713375796178
+1567,590,474,104,0.06636885768985322,1253,314,1253,314,0.054140127388535034

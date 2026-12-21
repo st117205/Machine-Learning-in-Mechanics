@@ -1,16 +1,34 @@
 {
   "best_model": "svm",
   "best_label": "SVM (RBF)",
-  "best_threshold": 0.10263645195424437,
+  "best_threshold": 0.102636452,
   "n_pca_components": 30,
+  "n_pca_rows": 1253,
   "n_features_after_const": 474,
   "n_constant_dropped": 116,
-  "fa_features": 60,
+  "fa_features": 50,
+  "fa_rows": 1253,
+  "fa_factors": [
+    2,
+    3,
+    5
+  ],
   "isolation_forest": {
     "roc_auc": 0.5928815212091663,
     "pr_auc": 0.21996179667613436,
     "precision": 0.16666666666666666,
     "recall": 0.14285714285714285,
     "f1": 0.15384615384615385
-  }
+  },
+  "n_cluster_components": 8,
+  "n_cluster_objects": 1000,
+  "cluster_methods": [
+    "KMeans",
+    "Иерархия Варда",
+    "DBSCAN"
+  ],
+  "best_cluster_by_silhouette": "KMeans",
+  "p_value_reconstruction": 0.8519602803439055,
+  "p_value_cluster_fail_share": 1.0,
+  "n_audit_questions": 2
 }
